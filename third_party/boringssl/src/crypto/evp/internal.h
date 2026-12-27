@@ -232,17 +232,8 @@ class EvpPkeyCtx : public evp_pkey_ctx_st {
   // Use an optional virtual destructor. This class does not (yet) have a need
   // for a vtable, but we intend to write code with vtables in the future.
   // Virtual destructors add a reference to symbols in the C++ runtime, so trial
-  // the dependency here. This is, temporarily, gated on a build define. If this
-  // breaks your build, build with `BORINGSSL_TEMPORARY_NO_CXX_RUNTIME` and then
-  // contact the BoringSSL team, so we can help fix your build.
-  //
-  // TODO(crbug.com/486922845): Remove the `BORINGSSL_TEMPORARY_NO_CXX_RUNTIME`
-  // case.
-#if defined(BORINGSSL_TEMPORARY_NO_CXX_RUNTIME)
-  ~EvpPkeyCtx();
-#else
+  // the dependency here.
   virtual ~EvpPkeyCtx();
-#endif
 
   // Method associated with this operation
   const bssl::EVP_PKEY_CTX_METHOD *pmeth = nullptr;
@@ -317,13 +308,18 @@ struct evp_kem_st {
   // Fixed length of external entropy for testing.
   size_t entropy_len;
 
-  int (*encap)(bssl::Span<uint8_t> out_ciphertext,
+  // check_key, if non-null, returns whether `key`, whose type matches
+  // `pkey_id`, is usable with this KEM.
+  bool (*check_key)(const EVP_KEM *kem, const EVP_PKEY *key);
+
+  int (*encap)(const EVP_KEM *kem, bssl::Span<uint8_t> out_ciphertext,
                bssl::Span<uint8_t> out_secret, const EVP_PKEY *peer_key);
-  int (*encap_external_entropy)(bssl::Span<uint8_t> out_ciphertext,
+  int (*encap_external_entropy)(const EVP_KEM *kem,
+                                bssl::Span<uint8_t> out_ciphertext,
                                 bssl::Span<uint8_t> out_secret,
                                 const EVP_PKEY *peer_key,
                                 bssl::Span<const uint8_t> entropy);
-  int (*decap)(bssl::Span<uint8_t> out_secret,
+  int (*decap)(const EVP_KEM *kem, bssl::Span<uint8_t> out_secret,
                bssl::Span<const uint8_t> ciphertext, const EVP_PKEY *key);
 } /* EVP_KEM */;
 
@@ -353,7 +349,7 @@ struct KemAdapter {
       OPENSSL_PUT_ERROR(EVP, EVP_R_BUFFER_TOO_SMALL);
       return 0;
     }
-    if (KEM.encap(Span(out_ciphertext, KEM.ciphertext_len),
+    if (KEM.encap(&KEM, Span(out_ciphertext, KEM.ciphertext_len),
                   Span(out_secret, KEM.secret_len), ctx->pkey.get())) {
       *out_ciphertext_len = KEM.ciphertext_len;
       *out_secret_len = KEM.secret_len;
@@ -373,7 +369,7 @@ struct KemAdapter {
       OPENSSL_PUT_ERROR(EVP, EVP_R_BUFFER_TOO_SMALL);
       return 0;
     }
-    if (KEM.decap(Span(out_secret, KEM.secret_len),
+    if (KEM.decap(&KEM, Span(out_secret, KEM.secret_len),
                   Span(ciphertext, ciphertext_len), ctx->pkey.get())) {
       *out_secret_len = KEM.secret_len;
       return 1;
